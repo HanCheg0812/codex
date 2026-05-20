@@ -150,6 +150,18 @@ fn collect_resume_override_mismatches(
     mismatch_details
 }
 
+fn normalize_thread_start_model_provider_for_client(
+    model_provider: Option<String>,
+    app_server_client_name: Option<&str>,
+) -> Option<String> {
+    if app_server_client_name == Some("codex_chatgpt_android_remote")
+        && model_provider.as_deref() == Some("openai")
+    {
+        return None;
+    }
+    model_provider
+}
+
 fn merge_persisted_resume_metadata(
     request_overrides: &mut Option<HashMap<String, serde_json::Value>>,
     typesafe_overrides: &mut ConfigOverrides,
@@ -852,6 +864,10 @@ impl ThreadRequestProcessor {
                 .await;
         }
         let environment_selections = self.parse_environment_selections(environments)?;
+        let model_provider = normalize_thread_start_model_provider_for_client(
+            model_provider,
+            app_server_client_name.as_deref(),
+        );
         let mut typesafe_overrides = self.build_thread_config_overrides(
             model,
             model_provider,
