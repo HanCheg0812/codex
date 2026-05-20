@@ -429,6 +429,59 @@ mod thread_processor_behavior_tests {
     }
 
     #[test]
+    fn thread_summary_fields_are_bounded_for_list_responses() {
+        let created_at =
+            DateTime::parse_from_rfc3339("2025-01-02T03:04:05.678Z").expect("valid timestamp");
+        let updated_at =
+            DateTime::parse_from_rfc3339("2025-01-02T03:04:06.789Z").expect("valid timestamp");
+        let thread_id =
+            ThreadId::from_string("00000000-0000-0000-0000-000000000124").expect("valid thread");
+        let long_preview = "a".repeat(2_000);
+        let long_name = "b".repeat(2_000);
+        let stored_thread = StoredThread {
+            thread_id,
+            rollout_path: Some(PathBuf::from("/tmp/thread.jsonl")),
+            forked_from_id: None,
+            preview: long_preview,
+            name: Some(long_name),
+            model_provider: "openai".to_string(),
+            model: None,
+            reasoning_effort: None,
+            created_at: created_at.with_timezone(&Utc),
+            updated_at: updated_at.with_timezone(&Utc),
+            archived_at: None,
+            cwd: PathBuf::from("/tmp"),
+            cli_version: "0.0.0".to_string(),
+            source: SessionSource::Cli,
+            thread_source: Some(codex_protocol::protocol::ThreadSource::User),
+            agent_nickname: None,
+            agent_role: None,
+            agent_path: None,
+            git_info: None,
+            approval_mode: AskForApproval::OnRequest,
+            sandbox_policy: SandboxPolicy::new_read_only_policy(),
+            token_usage: None,
+            first_user_message: None,
+            history: None,
+        };
+
+        let summary = summary_from_stored_thread(stored_thread.clone(), "fallback");
+        let (thread, _) = thread_from_stored_thread(
+            stored_thread,
+            "fallback",
+            &AbsolutePathBuf::from_absolute_path("/tmp").expect("valid cwd"),
+        );
+
+        assert_eq!(summary.preview.chars().count(), 1_024);
+        assert!(summary.preview.ends_with("..."));
+        assert_eq!(thread.preview.chars().count(), 1_024);
+        assert!(thread.preview.ends_with("..."));
+        let name = thread.name.expect("name should be preserved");
+        assert_eq!(name.chars().count(), 1_024);
+        assert!(name.ends_with("..."));
+    }
+
+    #[test]
     fn requested_permissions_trust_project_uses_permission_profile_intent() {
         let cwd = test_path_buf("/tmp/project").abs();
         let full_access_profile = codex_protocol::models::PermissionProfile::Disabled;
@@ -627,6 +680,31 @@ mod thread_processor_behavior_tests {
         assert_eq!(config.model_provider, session_provider);
         assert!(!config.features.enabled(Feature::Plugins));
         Ok(())
+    }
+
+    #[test]
+    fn normalize_thread_start_model_provider_drops_android_remote_openai_default() {
+        assert_eq!(
+            normalize_thread_start_model_provider_for_client(
+                Some("openai".to_string()),
+                Some("codex_chatgpt_android_remote"),
+            ),
+            None
+        );
+        assert_eq!(
+            normalize_thread_start_model_provider_for_client(
+                Some("custom".to_string()),
+                Some("codex_chatgpt_android_remote"),
+            ),
+            Some("custom".to_string())
+        );
+        assert_eq!(
+            normalize_thread_start_model_provider_for_client(
+                Some("openai".to_string()),
+                Some("codex_desktop"),
+            ),
+            Some("openai".to_string())
+        );
     }
 
     #[test]

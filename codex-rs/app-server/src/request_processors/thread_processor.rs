@@ -5,6 +5,8 @@ use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_WORKSPACE;
 
 const THREAD_LIST_DEFAULT_LIMIT: usize = 25;
 const THREAD_LIST_MAX_LIMIT: usize = 100;
+const THREAD_SUMMARY_TEXT_MAX_CHARS: usize = 1024;
+const CHATGPT_ANDROID_REMOTE_CLIENT_NAME: &str = "codex_chatgpt_android_remote";
 const PERSIST_EXTENDED_HISTORY_DEPRECATION_SUMMARY: &str =
     "persistExtendedHistory is deprecated and ignored";
 const PERSIST_EXTENDED_HISTORY_DEPRECATION_DETAILS: &str =
@@ -148,6 +150,34 @@ fn collect_resume_override_mismatches(
         );
     }
     mismatch_details
+}
+
+fn normalize_thread_start_model_provider_for_client(
+    model_provider: Option<String>,
+    app_server_client_name: Option<&str>,
+) -> Option<String> {
+    if app_server_client_name == Some(CHATGPT_ANDROID_REMOTE_CLIENT_NAME)
+        && model_provider.as_deref() == Some("openai")
+    {
+        return None;
+    }
+    model_provider
+}
+
+fn truncate_thread_summary_text(mut text: String) -> String {
+    if text.chars().count() <= THREAD_SUMMARY_TEXT_MAX_CHARS {
+        return text;
+    }
+
+    let keep_chars = THREAD_SUMMARY_TEXT_MAX_CHARS.saturating_sub(3);
+    let truncate_at = text
+        .char_indices()
+        .nth(keep_chars)
+        .map(|(idx, _)| idx)
+        .unwrap_or(text.len());
+    text.truncate(truncate_at);
+    text.push_str("...");
+    text
 }
 
 fn merge_persisted_resume_metadata(
@@ -852,6 +882,10 @@ impl ThreadRequestProcessor {
                 .await;
         }
         let environment_selections = self.parse_environment_selections(environments)?;
+        let model_provider = normalize_thread_start_model_provider_for_client(
+            model_provider,
+            app_server_client_name.as_deref(),
+        );
         let mut typesafe_overrides = self.build_thread_config_overrides(
             model,
             model_provider,
@@ -3758,7 +3792,7 @@ pub(crate) fn thread_from_stored_thread(
         id: thread_id.clone(),
         session_id: thread_id,
         forked_from_id: thread.forked_from_id.map(|id| id.to_string()),
-        preview: thread.preview,
+        preview: truncate_thread_summary_text(thread.preview),
         ephemeral: false,
         model_provider: if thread.model_provider.is_empty() {
             fallback_provider.to_string()
@@ -3776,7 +3810,7 @@ pub(crate) fn thread_from_stored_thread(
         source: source.into(),
         thread_source: thread.thread_source.map(Into::into),
         git_info,
-        name: thread.name,
+        name: thread.name.map(truncate_thread_summary_text),
         turns: Vec::new(),
     };
     (thread, history)
@@ -3800,7 +3834,7 @@ fn summary_from_stored_thread(
     ConversationSummary {
         conversation_id: thread.thread_id,
         path,
-        preview: thread.preview,
+        preview: truncate_thread_summary_text(thread.preview),
         // Preserve millisecond precision from the thread store so thread/list cursors
         // round-trip the same ordering key used by pagination queries.
         timestamp: Some(
@@ -3846,6 +3880,7 @@ fn summary_from_state_db_metadata(
     git_origin_url: Option<String>,
 ) -> ConversationSummary {
     let preview = preview.or(first_user_message).unwrap_or_default();
+    let preview = truncate_thread_summary_text(preview);
     let source = serde_json::from_str(&source)
         .or_else(|_| serde_json::from_value(serde_json::Value::String(source.clone())))
         .unwrap_or(codex_protocol::protocol::SessionSource::Unknown);
